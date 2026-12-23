@@ -15,7 +15,10 @@ import math
 import re
 import warnings
 from dataclasses import dataclass
-from typing import Callable, List, Tuple
+from typing import TYPE_CHECKING, Callable, List, Tuple
+
+if TYPE_CHECKING:
+    from .member_stability import BeamColumn
 
 _RHO_A = 7850.0      # kg/m3
 _SIGMA = 5.67e-8     # W/m2K4
@@ -222,7 +225,8 @@ def critical_temperature(mu_0: float = 0.65) -> float:
     theta_crit = 39.19 * ln(1 / (0.9674 * mu_0^3.833) - 1) + 482
 
     Solo vale sin fenomenos de inestabilidad ni criterios de deformacion
-    (§4.2.4(2)). Para pilares, ver ``critical_temperature_buckling``.
+    (§4.2.4(2)). Con pandeo, ver ``critical_temperature_buckling`` y
+    ``member_stability.critical_temperature_beam_column``.
 
     Dominio: 0 < mu_0 <= 1. El grado de utilizacion es el cociente
     E_fi,d / R_fi,d,0 (§4.2.4): por encima de 1 el elemento ya no resiste a
@@ -246,10 +250,10 @@ def critical_temperature(mu_0: float = 0.65) -> float:
 
 
 def buckling_reduction_fire(lambda_bar: float, theta_C: float, fy_MPa: float) -> float:
-    """χ_fi de pandeo por flexion a temperatura θ (EN 1993-1-2 §4.2.3.2, clases 1 a 3).
+    """χ_fi a temperatura θ, de pandeo por flexion o lateral (EN 1993-1-2 §4.2.3.2 y §4.2.3.3).
 
-    ``lambda_bar`` es la esbeltez adimensional a 20 °C con la longitud de pandeo
-    de incendio.
+    ``lambda_bar`` es la esbeltez adimensional a 20 °C: la de pandeo por flexion con
+    la longitud de pandeo de incendio, o λ_LT. La curva es la misma. Clases 1 a 3.
     """
     from .thermal_iter import k_E, k_y
 
@@ -264,10 +268,11 @@ def buckling_reduction_fire(lambda_bar: float, theta_C: float, fy_MPa: float) ->
 
 
 def critical_temperature_buckling(mu_0: float, lambda_bar: float, fy_MPa: float) -> float:
-    """Temperatura (°C) a la que un elemento comprimido agota χ_fi·k_y (§4.2.3.2).
+    """Temperatura (°C) a la que se agota χ_fi·k_y: pilar (§4.2.3.2) o viga sin arriostrar (§4.2.3.3).
 
-    ``mu_0`` = N_fi,Ed / N_b,fi,0,Rd, con la resistencia a 20 °C calculada tambien
-    con la curva de pandeo de incendio (χ_fi a 20 °C). Compresion centrada.
+    ``mu_0`` = N_fi,Ed / N_b,fi,0,Rd o M_fi,Ed / M_b,fi,0,Rd, con la resistencia a 20 °C
+    calculada tambien con la curva de pandeo de incendio (χ_fi a 20 °C). Un solo
+    esfuerzo; con axil y flexion use ``member_stability``.
     """
     from .thermal_iter import k_y
 
@@ -419,6 +424,7 @@ class FireDesignCheckResult:
 
 _BENDING_OR_TENSION = ("beam", "tie")
 _COMPRESSION = ("column", "brace")
+_BEAM_COLUMN = ("beam_column",)
 
 
 def check_fire_resistance_from_profile(
@@ -431,6 +437,8 @@ def check_fire_resistance_from_profile(
     lambda_bar: float | None = None,
     fy_MPa: float | None = None,
     ksh: float = 1.0,
+    lambda_LT: float | None = None,
+    beam_column: BeamColumn | None = None,
 ) -> FireDesignCheckResult:
     """Evalúa la resistencia al fuego de un perfil y verifica la protección propuesta.
 
@@ -445,6 +453,12 @@ def check_fire_resistance_from_profile(
     necesitan ``lambda_bar`` (esbeltez a 20 °C) y ``fy_MPa`` para aplicar
     §4.2.3.2; sin ellos no hay veredicto.
 
+    ``lambda_LT``: esbeltez de pandeo lateral a 20 °C de una viga sin arriostrar;
+    con ``fy_MPa`` aplica §4.2.3.3 y ``load_ratio_mu0`` es M_fi,Ed / M_b,fi,0,Rd.
+
+    ``beam_column``: datos de §4.2.3.5 para ``member_type="beam_column"``. En ese
+    caso ``load_ratio_mu0`` se ignora y se devuelve el aprovechamiento a 20 °C.
+
     ``ksh``: factor de sombra sin proteger. 1,0 es conservador y es el valor de
     las secciones convexas (tubos); en perfiles I use ``shadow_factor_I``.
 
@@ -457,21 +471,45 @@ def check_fire_resistance_from_profile(
     # D2: un requisito ininteligible ABORTA; no cae a 60 min por defecto.
     duration_min = parse_fire_rating_minutes(required_rating)
 
-    if member_type not in _BENDING_OR_TENSION + _COMPRESSION:
-        raise ValueError(
-            f"member_type no soportado: {member_type!r}; use uno de {_BENDING_OR_TENSION + _COMPRESSION}")
+    valid_types = _BENDING_OR_TENSION + _COMPRESSION + _BEAM_COLUMN
+    if member_type not in valid_types:
+        raise ValueError(f"member_type no soportado: {member_type!r}; use uno de {valid_types}")
+    if lambda_LT is not None and member_type != "beam":
+        raise ValueError('lambda_LT solo se admite con member_type="beam"; en flexocompresion va en beam_column')
+    if beam_column is not None and member_type not in _BEAM_COLUMN:
+        raise ValueError('beam_column exige member_type="beam_column"')
     if not (0.0 < ksh <= 1.0):
         raise ValueError(f"ksh debe cumplir 0 < ksh <= 1; recibido {ksh!r}")
     theta_crit_direct = critical_temperature(load_ratio_mu0)  # valida tambien mu_0
     theta_crit: float | None
-    if member_type in _BENDING_OR_TENSION:
+    if member_type in _BEAM_COLUMN and beam_column is None:
+        theta_crit = None
+        scope = ("Elemento con axil y flexion sin beam_column: faltan los datos de EN 1993-1-2 "
+                 "4.2.3.5. Sin ellos no hay veredicto.")
+    elif beam_column is not None:
+        from .member_stability import beam_column_check, critical_temperature_beam_column
+        theta_crit = critical_temperature_beam_column(beam_column)
+        load_ratio_mu0 = beam_column_check(beam_column, 20.0).utilization
+        scope = ("Temperatura critica con flexocompresion (EN 1993-1-2 4.2.3.5), clases 1 a 3. "
+                 "load_ratio_mu0 es el aprovechamiento a 20 C.")
+        if beam_column.lambda_LT == 0.0:
+            scope += " Se ha declarado el ala comprimida arriostrada: sin pandeo lateral."
+    elif lambda_LT is not None and fy_MPa is not None:
+        theta_crit = critical_temperature_buckling(load_ratio_mu0, lambda_LT, fy_MPa)
+        scope = ("Temperatura critica con pandeo lateral (EN 1993-1-2 4.2.3.3), clases 1 a 3; "
+                 "load_ratio_mu0 referido a M_b,fi a 20 C. No comprueba el cortante.")
+    elif lambda_LT is not None:
+        theta_crit = None
+        scope = ("Viga con lambda_LT pero sin fy_MPa: no se puede aplicar EN 1993-1-2 4.2.3.3. "
+                 "Sin limite elastico no hay veredicto.")
+    elif member_type in _BENDING_OR_TENSION:
         theta_crit = theta_crit_direct
         scope = ("Temperatura critica de EN 1993-1-2 4.2.4: no vale si el elemento puede "
                  "pandear, lateralmente incluido, o si manda la deformacion.")
     elif lambda_bar is not None and fy_MPa is not None:
         theta_crit = critical_temperature_buckling(load_ratio_mu0, lambda_bar, fy_MPa)
         scope = ("Temperatura critica con pandeo por flexion (EN 1993-1-2 4.2.3.2), clases 1 a 3 "
-                 "y compresion centrada; no cubre flexocompresion.")
+                 "y compresion centrada. Con flexion use member_type='beam_column'.")
     else:
         theta_crit = None
         scope = ("Elemento comprimido sin lambda_bar o fy_MPa: EN 1993-1-2 4.2.4(2) excluye la "
@@ -498,6 +536,7 @@ def check_fire_resistance_from_profile(
         )
 
     requires_prot = theta_unprot > theta_crit
+    buckling = member_type in _COMPRESSION + _BEAM_COLUMN or lambda_LT is not None
     prot_info: dict | None = None
     theta_prot: float | None = None
     notes: list[str] = [scope]
@@ -561,7 +600,8 @@ def check_fire_resistance_from_profile(
         # CERTIFICADA de ensayo (UL 263 / EN 13381-8) cubre la requerida para
         # este factor de seccion.
         spec = protection_catalog.certified_specification(
-            best_prot, Am_V_m_inv, required_rating
+            best_prot, Am_V_m_inv, required_rating,
+            theta_crit_C=theta_crit, require_steel_temperature=buckling,
         )
         if spec is None:
             notes.append(
@@ -573,6 +613,10 @@ def check_fire_resistance_from_profile(
                 f"Am/V = {Am_V_m_inv:.0f} 1/m. Sin dato certificado no hay "
                 "veredicto: se requiere el informe de ensayo del fabricante."
             )
+            if buckling:
+                notes.append(
+                    "Con pandeo la fila debe declarar steel_temperature_C y no superar "
+                    f"theta_crit = {theta_crit:.0f} C.")
             return FireDesignCheckResult(
                 section_name=section_name,
                 Am_V_m_inv=Am_V_m_inv,

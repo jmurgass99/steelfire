@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, List, Tuple
+from typing import TYPE_CHECKING, Any, Callable, List, Tuple
+
+if TYPE_CHECKING:
+    from ..member_stability import BeamColumn
 
 try:
     from handcalcs.decorator import handcalc
@@ -32,6 +35,7 @@ except ImportError:  # pragma: no cover
 
 # §4.2.4(2): la temperatura critica directa no vale si hay inestabilidad.
 _COMPRESSION_MEMBERS = ("column", "brace", "strut", "pilar", "columna", "diagonal", "puntal")
+_BEAM_COLUMNS = ("beam_column", "beam-column", "flexocompresion", "flexocompresión")
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,8 @@ class CriticalTempMemoInput:
         rho_p: densidad proteccion [kg/m3]
         lambda_bar, fy_MPa: esbeltez a 20 C y limite elastico; imprescindibles en
             elementos comprimidos (§4.2.3.2)
+        lambda_LT: esbeltez de pandeo lateral a 20 C de una viga sin arriostrar (§4.2.3.3)
+        beam_column: datos de flexocompresion (§4.2.3.5); load_ratio se ignora
     """
     member_type: str = "beam"
     load_ratio: float = 0.5
@@ -64,12 +70,33 @@ class CriticalTempMemoInput:
     rho_p: float = 0.0
     lambda_bar: float | None = None
     fy_MPa: float | None = None
+    lambda_LT: float | None = None
+    beam_column: BeamColumn | None = None
+
+    @property
+    def is_beam_column(self) -> bool:
+        return self.beam_column is not None or self.member_type.strip().lower() in _BEAM_COLUMNS
+
+    @property
+    def missing_data(self) -> str | None:
+        """Motivo por el que no se puede dar temperatura critica, o None."""
+        if self.is_beam_column:
+            return None if self.beam_column is not None else (
+                "El elemento tiene axil y flexion y faltan los datos de 4.2.3.5 (beam_column).")
+        if self.is_compression and (self.lambda_bar is None or self.fy_MPa is None):
+            return ("El elemento esta comprimido y EN 1993-1-2 4.2.4(2) excluye la temperatura critica "
+                    "directa cuando hay pandeo. Faltan lambda_bar y fy_MPa para aplicar 4.2.3.2.")
+        if self.lambda_LT is not None and self.fy_MPa is None:
+            return "Falta fy_MPa para aplicar el pandeo lateral de 4.2.3.3."
+        return None
 
     @property
     def is_compression(self) -> bool:
         return self.member_type.strip().lower() in _COMPRESSION_MEMBERS
 
     def validate(self) -> None:
+        if self.lambda_LT is not None and (self.is_compression or self.is_beam_column):
+            raise ValueError("lambda_LT solo se admite en vigas; en flexocompresion va en beam_column")
         if not (0.013 <= self.load_ratio <= 1.0):
             raise ValueError(
                 f"load_ratio fuera de rango [0.013, 1.0]: {self.load_ratio}"
@@ -187,6 +214,8 @@ def render_critical_temp_memo(
     fire_resistance_min: float | None = None,
     lambda_bar: float | None = None,
     fy_MPa: float | None = None,
+    lambda_LT: float | None = None,
+    beam_column: BeamColumn | None = None,
 ) -> str:
     """Genera memoria Markdown de temperatura critica + tiempo de colapso.
 
@@ -216,6 +245,8 @@ def render_critical_temp_memo(
         rho_p=rho_p,
         lambda_bar=lambda_bar,
         fy_MPa=fy_MPa,
+        lambda_LT=lambda_LT,
+        beam_column=beam_column,
     )
     data.validate()
     result = render_critical_temp_memo_full(data, fire_resistance_min)
@@ -239,18 +270,33 @@ def render_critical_temp_memo_full(
     mu_0 = data.load_ratio
 
     # --- Temperatura critica ---
-    if data.is_compression and (data.lambda_bar is None or data.fy_MPa is None):
+    if data.missing_data is not None:
         markdown = (
             "# Memoria -- Temperatura critica del acero (EN 1993-1-2)\n\n"
             f"**Elemento:** {data.member_type}\n"
             f"**Seccion:** {data.section_label}\n\n"
-            "**NO VERIFICADO.** El elemento esta comprimido y EN 1993-1-2 4.2.4(2) excluye la "
-            "temperatura critica directa cuando hay pandeo. Faltan lambda_bar y fy_MPa para "
-            "aplicar 4.2.3.2.\n"
+            f"**NO VERIFICADO.** {data.missing_data}\n"
         )
         return CriticalTempMemoResult(
             mu_0=mu_0, theta_cr_C=None, t_cr_min=None, pass_check=None, latex="", markdown=markdown)
-    if data.is_compression:
+    if data.beam_column is not None:
+        from ..member_stability import beam_column_check, critical_temperature_beam_column
+        bc = data.beam_column
+        mu_0 = beam_column_check(bc, 20.0).utilization
+        theta_cr = critical_temperature_beam_column(bc)
+        at_cr = beam_column_check(bc, theta_cr)
+        eq_b = "" if at_cr.eq_421b is None else rf",\ (4.21b) = {at_cr.eq_421b:.3f}"
+        formula = (rf"(4.21a) = {at_cr.eq_421a:.3f}{eq_b} \le 1 "
+                   rf"\;[n = {bc.n:.3f},\ m_y = {bc.m_y:.3f},\ m_z = {bc.m_z:.3f},\ "
+                   rf"k_y = {at_cr.k_y:.3f},\ k_z = {at_cr.k_z:.3f},\ k_{{LT}} = {at_cr.k_LT:.3f}] "
+                   r"\Rightarrow \theta_{cr}")
+    elif data.lambda_LT is not None:
+        from ..en_steel_temperature import critical_temperature_buckling
+        theta_cr = critical_temperature_buckling(mu_0, data.lambda_LT, data.fy_MPa)
+        formula = (r"\chi_{LT,fi}(\theta_{cr})\,k_{y,\theta_{cr}} = \mu_0\,\chi_{LT,fi}(20) "
+                   rf"\;[\bar\lambda_{{LT}} = {data.lambda_LT:.2f},\ f_y = {data.fy_MPa:.0f}] "
+                   r"\Rightarrow \theta_{cr}")
+    elif data.is_compression:
         from ..en_steel_temperature import critical_temperature_buckling
         theta_cr = critical_temperature_buckling(mu_0, data.lambda_bar, data.fy_MPa)
         formula = (r"\chi_{fi}(\theta_{cr})\,k_{y,\theta_{cr}} = \mu_0\,\chi_{fi}(20) "

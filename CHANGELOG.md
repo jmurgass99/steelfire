@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — 2026-12-23
+
+- Pandeo lateral de vigas (§4.2.3.3): `lambda_LT` y `fy_MPa` en `check_fire_resistance_from_profile`, la API y la memoria.
+- Flexocompresión (§4.2.3.5): módulo `member_stability` y `member_type="beam_column"`, con las expresiones (4.21a) a (4.21d).
+- Con pandeo, un recubrimiento reactivo exige que la fila de ensayo declare `steel_temperature_C` ≤ θ_cr. Antes un ensayo a 550 °C daba por bueno un pilar con θ_cr menor.
+- La memoria ya no trata `beam_column` como una viga arriostrada.
+
 ## 1.3.0 — 2026-12-23
 
 Correcciones de una auditoría. Varios resultados cambian, casi todos porque antes quedaban del lado inseguro.

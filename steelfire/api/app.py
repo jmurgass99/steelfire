@@ -186,20 +186,35 @@ def create_router():
             ],
         }
 
+    class BeamColumnPayload(BaseModel):
+        n: float = Field(..., ge=0, description="N_fi,Ed / (A·fy/γM,fi)")
+        m_y: float = Field(0.0, ge=0, description="My,fi,Ed / (Wy·fy/γM,fi)")
+        m_z: float = Field(0.0, ge=0, description="Mz,fi,Ed / (Wz·fy/γM,fi)")
+        lambda_y: float = Field(..., ge=0, description="Esbeltez a 20 °C, eje fuerte")
+        lambda_z: float = Field(..., ge=0, description="Esbeltez a 20 °C, eje débil")
+        lambda_LT: float = Field(..., ge=0, description="Esbeltez de pandeo lateral a 20 °C; 0 si está arriostrado")
+        fy_MPa: float = Field(..., gt=0)
+        beta_M_y: float = Field(1.1, ge=1.1)
+        beta_M_z: float = Field(1.1, ge=1.1)
+        beta_M_LT: float = Field(1.1, ge=1.1)
+
     class FireProfilePayload(BaseModel):
         section_name: str
         Am_V_m_inv: float = Field(..., gt=0, description="Factor de masividad Am/V en 1/m")
         load_ratio_mu0: float = Field(0.65, gt=0.013, le=1.0, description="Grado de utilización en situación de incendio mu0")
         required_rating: str = Field("R60", description="Resistencia requerida (ej. R30, R60, R90, R120)")
         preferred_protection_type: str = Field("intumescent", description="Tipo de protección (intumescent, board, spray)")
-        member_type: Literal["beam", "tie", "column", "brace"] = Field("beam", description="column y brace exigen lambda_bar y fy_MPa para dar veredicto")
+        member_type: Literal["beam", "tie", "column", "brace", "beam_column"] = Field("beam", description="column y brace exigen lambda_bar y fy_MPa para dar veredicto; beam_column exige el objeto beam_column")
         lambda_bar: float | None = Field(None, ge=0, description="Esbeltez adimensional a 20 °C con la longitud de pandeo de incendio")
         fy_MPa: float | None = Field(None, gt=0)
         ksh: float = Field(1.0, gt=0, le=1.0, description="Factor de sombra; 1,0 es conservador")
+        lambda_LT: float | None = Field(None, ge=0, description="Viga sin arriostrar: esbeltez de pandeo lateral a 20 °C (§4.2.3.3)")
+        beam_column: BeamColumnPayload | None = Field(None, description="Flexocompresión (§4.2.3.5)")
 
     @router.post("/api/fire/check-profile", summary="Comprobación de resistencia al fuego de perfil de acero y protección requerida según EN 1993-1-2 §4.2")
     def fire_check_profile(payload: FireProfilePayload):
         from ..en_steel_temperature import check_fire_resistance_from_profile
+        from ..member_stability import BeamColumn
         try:
             res = check_fire_resistance_from_profile(
                 section_name=payload.section_name,
@@ -211,6 +226,8 @@ def create_router():
                 lambda_bar=payload.lambda_bar,
                 fy_MPa=payload.fy_MPa,
                 ksh=payload.ksh,
+                lambda_LT=payload.lambda_LT,
+                beam_column=None if payload.beam_column is None else BeamColumn(**payload.beam_column.model_dump()),
             )
             return res.to_dict()
         except ValueError as exc:

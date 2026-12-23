@@ -11,6 +11,7 @@ Acero estructural en situación de incendio según EN 1993-1-2.
 
 - Temperatura del acero sin proteger y protegido bajo las curvas nominales de fuego (ISO 834, hidrocarburos).
 - Temperatura crítica según el grado de utilización y tiempo en que se alcanza.
+- Pandeo de pilares, pandeo lateral de vigas y flexocompresión en incendio (EN 1993-1-2 §4.2.3.2, §4.2.3.3 y §4.2.3.5, clases 1 a 3).
 - Factores de reducción k_y, k_E y k_p (EN 1993-1-2 Tabla 3.1 y AISC 360 Apéndice 4).
 - Comprobación de la clase R exigida con la protección pasiva del catálogo.
 - Cribado térmico 2D y 1D, y para hormigón los métodos de la isoterma de 500 °C y de las zonas (EN 1992-1-2 Anexo B).
@@ -37,7 +38,7 @@ Más casos en [`examples/`](examples).
 
 ## Qué no hace
 
-- Pandeo lateral de vigas ni flexocompresión. En pilares hay que dar la esbeltez y el límite elástico.
+- Calcular esbelteces ni M_cr: hay que darlos para pilares, vigas sin arriostrar y flexocompresión. La clase 4 no está cubierta.
 - Obtener solicitaciones ni grados de utilización: no hay análisis estructural.
 - Verificar pinturas intumescentes sin el informe de ensayo del fabricante: responde `NO_VERIFICADO`, por diseño.
 - Secciones compuestas acero-hormigón (EN 1994-1-2) ni madera.
