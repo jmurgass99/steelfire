@@ -37,12 +37,14 @@ def solve_1d_thermal(layers: list[Material1D],
                       h_far_W_m2K: float = 9.0,
                       T_far_K: float = 293.15,
                       variable_steel_properties: bool = False,
-                      include_radiation: bool = False) -> Thermal1DResult:
+                      include_radiation: bool = False,
+                      h_fire_W_m2K: float = 25.0) -> Thermal1DResult:
     """Resuelve la transferencia 1D.
 
     BC izquierda: convección (+ radiación Stefan-Boltzmann si ``include_radiation=True``) con el fuego.
     BC derecha: convección a ambiente frío.
     Si ``variable_steel_properties=True``, actualiza k(T) y c(T) en capas de acero según EN 1993-1-2 §3.4.
+    ``h_fire_W_m2K``: convección en la cara expuesta, 25 en ISO 834, 50 en hidrocarburos, 35 en fuego natural.
     """
     # Discretización
     nodes: list[float] = []
@@ -116,7 +118,7 @@ def solve_1d_thermal(layers: list[Material1D],
         if variable_steel_properties:
             C, K = _assemble_ck(T)
         T_fire = fire_curve(t / 60.0) + 273.15
-        h_fire = 25.0
+        h_fire = h_fire_W_m2K
         if include_radiation:
             # Coeficiente radiativo linealizado ε·σ·(T_f² + T_s²)·(T_f + T_s)
             T_surf = max(float(T[0]), 273.15)

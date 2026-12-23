@@ -9,18 +9,31 @@ class FireEvaluator:
         time_minutes: float,
         section_factor_amv: float,
         is_protected: bool = False,
-        use_en1993_exact_c_a: bool = False,
+        use_en1993_exact_c_a: bool = True,
+        protection_thickness_m: float | None = None,
+        protection_lambda_W_mK: float | None = None,
+        protection_c_J_kgK: float | None = None,
+        protection_rho_kg_m3: float | None = None,
     ):
         """
         :param time_minutes: Time of fire exposure in minutes.
         :param section_factor_amv: Massivity factor Am/V in m^-1 (e.g. 150).
         :param is_protected: True if section is protected with fire-resistant materials.
-        :param use_en1993_exact_c_a: If True, integrates EN 1993-1-2 §4.2.5 with exact c_a(θ_a).
+        :param use_en1993_exact_c_a: If True (default), integrates EN 1993-1-2 §4.2.5. False keeps
+            the old rough estimator, which has no normative basis and never gives a verdict.
+        :param protection_*: insulation properties, all four or none. Without them a protected
+            section is computed with an assumed 15 mm board and gets no verdict.
         """
         self.time_minutes = time_minutes
         self.section_factor = section_factor_amv
         self.is_protected = is_protected
         self.use_en1993_exact_c_a = use_en1993_exact_c_a
+        props = (protection_thickness_m, protection_lambda_W_mK, protection_c_J_kgK, protection_rho_kg_m3)
+        given = [p for p in props if p is not None]
+        if given and (len(given) != 4 or not is_protected or min(given) <= 0.0):
+            raise ValueError("protection properties: give all four, positive, with is_protected=True")
+        self.protection_declared = len(given) == 4
+        self._protection = props if self.protection_declared else (0.015, 0.12, 1100.0, 400.0)
         
     def gas_temperature(self) -> float:
         """
@@ -32,17 +45,17 @@ class FireEvaluator:
     def steel_temperature(self) -> float:
         """
         Steel temperature (Theta_a) calculation.
-        If ``use_en1993_exact_c_a=True``, delegates to EN 1993-1-2 §4.2.5 incremental solver.
+        By default delegates to EN 1993-1-2 §4.2.5 incremental solver.
         """
         if self.use_en1993_exact_c_a:
             from .en_steel_temperature import ProtectedSteel, UnprotectedSteel, steel_temperature_at
             if self.is_protected:
                 sec = ProtectedSteel(
                     Am_V_1_m=self.section_factor,
-                    dp_m=0.015,
-                    lambda_p=0.12,
-                    cp=1100.0,
-                    rho_p=400.0,
+                    dp_m=self._protection[0],
+                    lambda_p=self._protection[1],
+                    cp=self._protection[2],
+                    rho_p=self._protection[3],
                 )
             else:
                 sec = UnprotectedSteel(Am_V_1_m=self.section_factor, ksh=1.0)
@@ -70,12 +83,18 @@ class FireEvaluator:
         t_s = self.steel_temperature()
         ky = self.yield_reduction_factor()
         
+        # "OK"/"DANGER" es solo el umbral k_y = 0,5, no una comprobacion del elemento.
+        if not self.use_en1993_exact_c_a or (self.is_protected and not self.protection_declared):
+            status = "NO_VERIFICADO"
+        else:
+            status = "DANGER" if ky < 0.5 else "OK"
+
         return {
             "time_minutes": self.time_minutes,
             "gas_temperature_C": round(t_g, 1),
             "steel_temperature_C": round(t_s, 1),
             "yield_reduction_factor_ky": round(ky, 3),
-            "status": "DANGER" if ky < 0.5 else "OK"
+            "status": status
         }
 
 

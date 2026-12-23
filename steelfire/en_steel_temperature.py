@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from dataclasses import dataclass
 from typing import Callable, List, Tuple
 
 _RHO_A = 7850.0      # kg/m3
 _SIGMA = 5.67e-8     # W/m2K4
-_ALPHA_C = 25.0      # W/m2K (fuego nominal estandar)
+_ALPHA_C = 25.0      # W/m2K, curva ISO 834 (EN 1991-1-2 3.2.1)
+ALPHA_C_HYDROCARBON = 50.0   # EN 1991-1-2 3.2.3
+ALPHA_C_NATURAL_FIRE = 35.0  # EN 1991-1-2 3.3.1.1(3), modelos simplificados de fuego natural
 _EMISS = 0.7         # emisividad resultante (εm·εf)
 
 
@@ -37,6 +40,9 @@ def specific_heat_steel(theta_C: float) -> float:
 def iso834_gas(t_min: float) -> float:
     """Curva de gas ISO 834 (°C)."""
     return 20.0 + 345.0 * math.log10(8.0 * t_min + 1.0)
+
+
+iso834_gas.alpha_c = _ALPHA_C  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)
@@ -111,6 +117,9 @@ def parametric_fire_gas(
     return max(theta, 20.0)
 
 
+parametric_fire_gas.alpha_c = ALPHA_C_NATURAL_FIRE  # type: ignore[attr-defined]
+
+
 def parametric_fire_curve(inp: ParametricFireInput) -> Callable[[float], float]:
     """Devuelve un callable ``gas_curve(t_min)`` para usar con :func:`steel_temperature_history`."""
     def _curve(t_min: float) -> float:
@@ -121,7 +130,25 @@ def parametric_fire_curve(inp: ParametricFireInput) -> Callable[[float], float]:
             q_t_d_MJ_m2=inp.q_t_d_MJ_m2,
             t_lim_min=inp.t_lim_min,
         )
+    _curve.alpha_c = ALPHA_C_NATURAL_FIRE  # type: ignore[attr-defined]
     return _curve
+
+
+def _resolve_alpha_c(gas_curve: Callable[[float], float], alpha_c: float | None) -> float:
+    """α_c [W/m²K]: el explicito, el que declara la curva o 25 con aviso.
+
+    α_c depende del tipo de fuego (EN 1991-1-2). Una curva propia sin declararlo
+    se integra con 25, que en hidrocarburos o fuego natural es inseguro: se avisa.
+    """
+    if alpha_c is not None:
+        return alpha_c
+    declared = getattr(gas_curve, "alpha_c", None)
+    if declared is not None:
+        return float(declared)
+    warnings.warn(
+        "la curva de gas no declara alpha_c: se usa 25 W/m2K (ISO 834). Pase alpha_c "
+        "(50 en hidrocarburos, 35 en fuego natural).", UserWarning, stacklevel=3)
+    return _ALPHA_C
 
 
 @dataclass(frozen=True)
@@ -144,17 +171,20 @@ def steel_temperature_history(
     duration_min: float = 60.0,
     dt_s: float = 5.0,
     gas_curve: Callable[[float], float] = iso834_gas,
+    alpha_c: float | None = None,
 ) -> List[Tuple[float, float]]:
     """Historia (t_min, θ_a) de la temperatura del acero.
 
     ``section`` es UnprotectedSteel o ProtectedSteel. Integra por Euler con paso
-    dt_s. Devuelve lista de (tiempo_min, temperatura_°C).
+    dt_s. Devuelve lista de (tiempo_min, temperatura_°C). ``alpha_c`` [W/m²K]
+    solo interviene sin proteccion; por defecto, el de la curva de gas.
     """
     theta_a = 20.0
     t = 0.0
     out = [(0.0, theta_a)]
     n = int(duration_min * 60.0 / dt_s)
     protected = isinstance(section, ProtectedSteel)
+    h_c = 0.0 if protected else _resolve_alpha_c(gas_curve, alpha_c)
     for _ in range(n):
         t_min = t / 60.0
         theta_g = gas_curve(t_min)
@@ -162,7 +192,7 @@ def steel_temperature_history(
         ca = specific_heat_steel(theta_a)
         if not protected:
             # §4.2.5.1: hnet = conveccion + radiacion.
-            hnet_c = _ALPHA_C * (theta_g - theta_a)
+            hnet_c = h_c * (theta_g - theta_a)
             hnet_r = _EMISS * _SIGMA * ((theta_g + 273.0) ** 4 - (theta_a + 273.0) ** 4)
             dtheta = section.ksh * (section.Am_V_1_m / (ca * _RHO_A)) * (hnet_c + hnet_r) * dt_s
         else:
@@ -171,7 +201,8 @@ def steel_temperature_history(
             term = (section.lambda_p * section.Am_V_1_m / (section.dp_m * ca * _RHO_A))
             dtheta = term * (theta_g - theta_a) / (1.0 + phi / 3.0) * dt_s
             dtheta -= (math.exp(phi / 10.0) - 1.0) * (theta_g_next - theta_g)
-            dtheta = max(dtheta, 0.0)  # no enfriamiento mientras el gas sube
+            if theta_g_next > theta_g:
+                dtheta = max(dtheta, 0.0)  # sin enfriamiento solo mientras el gas sube
         theta_a += dtheta
         t += dt_s
         out.append((t / 60.0, theta_a))
@@ -179,15 +210,19 @@ def steel_temperature_history(
 
 
 def steel_temperature_at(section, duration_min: float, dt_s: float = 5.0,
-                         gas_curve: Callable[[float], float] = iso834_gas) -> float:
+                         gas_curve: Callable[[float], float] = iso834_gas,
+                         alpha_c: float | None = None) -> float:
     """Temperatura del acero al cabo de ``duration_min`` (°C)."""
-    return steel_temperature_history(section, duration_min, dt_s, gas_curve)[-1][1]
+    return steel_temperature_history(section, duration_min, dt_s, gas_curve, alpha_c)[-1][1]
 
 
 def critical_temperature(mu_0: float = 0.65) -> float:
     """Temperatura critica del acero segun EN 1993-1-2 §4.2.4 (Eq. 4.22).
 
     theta_crit = 39.19 * ln(1 / (0.9674 * mu_0^3.833) - 1) + 482
+
+    Solo vale sin fenomenos de inestabilidad ni criterios de deformacion
+    (§4.2.4(2)). Para pilares, ver ``critical_temperature_buckling``.
 
     Dominio: 0 < mu_0 <= 1. El grado de utilizacion es el cociente
     E_fi,d / R_fi,d,0 (§4.2.4): por encima de 1 el elemento ya no resiste a
@@ -208,6 +243,48 @@ def critical_temperature(mu_0: float = 0.65) -> float:
     # devolveria temperaturas negativas en vez de senalar el error.
     term = 1.0 / (0.9674 * (mu_0 ** 3.833)) - 1.0
     return 39.19 * math.log(term) + 482.0
+
+
+def buckling_reduction_fire(lambda_bar: float, theta_C: float, fy_MPa: float) -> float:
+    """χ_fi de pandeo por flexion a temperatura θ (EN 1993-1-2 §4.2.3.2, clases 1 a 3).
+
+    ``lambda_bar`` es la esbeltez adimensional a 20 °C con la longitud de pandeo
+    de incendio.
+    """
+    from .thermal_iter import k_E, k_y
+
+    if lambda_bar < 0.0 or fy_MPa <= 0.0:
+        raise ValueError(f"lambda_bar >= 0 y fy_MPa > 0; recibido {lambda_bar!r}, {fy_MPa!r}")
+    if theta_C >= 1200.0:
+        return 0.0
+    lam = lambda_bar * math.sqrt(k_y(theta_C) / k_E(theta_C))
+    alpha = 0.65 * math.sqrt(235.0 / fy_MPa)
+    phi = 0.5 * (1.0 + alpha * lam + lam ** 2)
+    return 1.0 / (phi + math.sqrt(phi ** 2 - lam ** 2))
+
+
+def critical_temperature_buckling(mu_0: float, lambda_bar: float, fy_MPa: float) -> float:
+    """Temperatura (°C) a la que un elemento comprimido agota χ_fi·k_y (§4.2.3.2).
+
+    ``mu_0`` = N_fi,Ed / N_b,fi,0,Rd, con la resistencia a 20 °C calculada tambien
+    con la curva de pandeo de incendio (χ_fi a 20 °C). Compresion centrada.
+    """
+    from .thermal_iter import k_y
+
+    if not (0.0 < mu_0 <= 1.0):
+        raise ValueError(f"mu_0 debe cumplir 0 < mu_0 <= 1; recibido {mu_0!r}")
+    r_0 = buckling_reduction_fire(lambda_bar, 20.0, fy_MPa)
+
+    def fails(theta: float) -> bool:
+        return buckling_reduction_fire(lambda_bar, theta, fy_MPa) * k_y(theta) < mu_0 * r_0 * (1.0 - 1e-12)
+
+    # Primer grado en que falla y biseccion dentro de el.
+    hi = next(float(t) for t in range(21, 1201) if fails(float(t)))
+    lo = hi - 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if fails(mid) else (mid, hi)
+    return lo
 
 
 # Clases de prestacion EN 13501-2: R (capacidad portante), E (integridad),
@@ -308,9 +385,9 @@ class FireDesignCheckResult:
     required_rating: str
     duration_min: float
     load_ratio_mu0: float
-    theta_crit_C: float
+    theta_crit_C: float | None
     theta_unprotected_C: float
-    requires_protection: bool
+    requires_protection: bool | None
     recommended_protection: dict | None
     is_safe: bool | None
     verification_status: str
@@ -325,7 +402,7 @@ class FireDesignCheckResult:
             "required_rating": self.required_rating,
             "duration_min": self.duration_min,
             "load_ratio_mu0": self.load_ratio_mu0,
-            "theta_crit_C": round(self.theta_crit_C, 1),
+            "theta_crit_C": None if self.theta_crit_C is None else round(self.theta_crit_C, 1),
             "theta_unprotected_C": round(self.theta_unprotected_C, 1),
             "theta_protected_C": (
                 None if self.theta_protected_C is None
@@ -340,12 +417,20 @@ class FireDesignCheckResult:
         }
 
 
+_BENDING_OR_TENSION = ("beam", "tie")
+_COMPRESSION = ("column", "brace")
+
+
 def check_fire_resistance_from_profile(
     section_name: str,
     Am_V_m_inv: float,
     load_ratio_mu0: float = 0.65,
     required_rating: str = "R60",
     preferred_protection_type: str = "intumescent",
+    member_type: str = "beam",
+    lambda_bar: float | None = None,
+    fy_MPa: float | None = None,
+    ksh: float = 1.0,
 ) -> FireDesignCheckResult:
     """Evalúa la resistencia al fuego de un perfil y verifica la protección propuesta.
 
@@ -354,6 +439,14 @@ def check_fire_resistance_from_profile(
     calculada segun §4.2.5.2 para el espesor propuesto si hace falta. Si no se
     puede calcular esa temperatura protegida, ``is_safe`` es ``None`` y el
     estado es ``"NO_VERIFICADO"``.
+
+    ``member_type``: "beam" o "tie" usan θ_cr de §4.2.4, que solo vale sin
+    inestabilidad (viga con el ala comprimida arriostrada). "column" y "brace"
+    necesitan ``lambda_bar`` (esbeltez a 20 °C) y ``fy_MPa`` para aplicar
+    §4.2.3.2; sin ellos no hay veredicto.
+
+    ``ksh``: factor de sombra sin proteger. 1,0 es conservador y es el valor de
+    las secciones convexas (tubos); en perfiles I use ``shadow_factor_I``.
 
     Raises:
         ValueError: si ``required_rating`` no es una clasificacion interpretable
@@ -364,16 +457,50 @@ def check_fire_resistance_from_profile(
     # D2: un requisito ininteligible ABORTA; no cae a 60 min por defecto.
     duration_min = parse_fire_rating_minutes(required_rating)
 
-    theta_crit = critical_temperature(load_ratio_mu0)
+    if member_type not in _BENDING_OR_TENSION + _COMPRESSION:
+        raise ValueError(
+            f"member_type no soportado: {member_type!r}; use uno de {_BENDING_OR_TENSION + _COMPRESSION}")
+    if not (0.0 < ksh <= 1.0):
+        raise ValueError(f"ksh debe cumplir 0 < ksh <= 1; recibido {ksh!r}")
+    theta_crit_direct = critical_temperature(load_ratio_mu0)  # valida tambien mu_0
+    theta_crit: float | None
+    if member_type in _BENDING_OR_TENSION:
+        theta_crit = theta_crit_direct
+        scope = ("Temperatura critica de EN 1993-1-2 4.2.4: no vale si el elemento puede "
+                 "pandear, lateralmente incluido, o si manda la deformacion.")
+    elif lambda_bar is not None and fy_MPa is not None:
+        theta_crit = critical_temperature_buckling(load_ratio_mu0, lambda_bar, fy_MPa)
+        scope = ("Temperatura critica con pandeo por flexion (EN 1993-1-2 4.2.3.2), clases 1 a 3 "
+                 "y compresion centrada; no cubre flexocompresion.")
+    else:
+        theta_crit = None
+        scope = ("Elemento comprimido sin lambda_bar o fy_MPa: EN 1993-1-2 4.2.4(2) excluye la "
+                 "temperatura critica directa cuando hay pandeo. Sin esbeltez no hay veredicto.")
 
     # Temperatura alcanzada sin proteger
-    unprotected = UnprotectedSteel(Am_V_1_m=Am_V_m_inv, ksh=0.90)
+    unprotected = UnprotectedSteel(Am_V_1_m=Am_V_m_inv, ksh=ksh)
     theta_unprot = steel_temperature_at(unprotected, duration_min=duration_min)
+
+    if theta_crit is None:
+        return FireDesignCheckResult(
+            section_name=section_name,
+            Am_V_m_inv=Am_V_m_inv,
+            required_rating=required_rating,
+            duration_min=duration_min,
+            load_ratio_mu0=load_ratio_mu0,
+            theta_crit_C=None,
+            theta_unprotected_C=theta_unprot,
+            requires_protection=None,
+            recommended_protection=None,
+            is_safe=None,
+            verification_status=STATUS_NO_VERIFICADO,
+            notes=(scope,),
+        )
 
     requires_prot = theta_unprot > theta_crit
     prot_info: dict | None = None
     theta_prot: float | None = None
-    notes: list[str] = []
+    notes: list[str] = [scope]
 
     if not requires_prot:
         # Veredicto por comparacion directa del elemento sin proteger.
@@ -391,7 +518,7 @@ def check_fire_resistance_from_profile(
             verification_status=STATUS_SIN_PROTECCION_CUMPLE,
             theta_protected_C=None,
             available_protection_types=(),
-            notes=(),
+            notes=tuple(notes),
         )
 
     candidates = protection_catalog.recommend(target_rating_min=int(duration_min))
@@ -596,6 +723,8 @@ __all__ = [
     "steel_temperature_history",
     "steel_temperature_at",
     "critical_temperature",
+    "critical_temperature_buckling",
+    "buckling_reduction_fire",
     "parse_fire_rating_minutes",
     "rating_covers",
     "check_fire_resistance_from_profile",

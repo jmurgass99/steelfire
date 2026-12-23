@@ -107,12 +107,17 @@ def create_router():
                 "theta_a,cr = 39.19 * ln(1/(0.9674*mu^3.833) - 1) + 482  "
                 "[EN 1993-1-2 §4.2.4]"
             ),
+            "scope": "Sin pandeo (tampoco lateral) ni criterio de deformación: §4.2.4(2)",
         }
 
     class ISO834Body(BaseModel):
         time_minutes: float = Field(..., ge=0)
         section_factor_amv: float = Field(150.0, gt=0)
         is_protected: bool = False
+        protection_thickness_m: float | None = None
+        protection_lambda_W_mK: float | None = None
+        protection_c_J_kgK: float | None = None
+        protection_rho_kg_m3: float | None = None
 
     class ThermalBody(BaseModel):
         b: float = Field(..., gt=0)
@@ -187,6 +192,10 @@ def create_router():
         load_ratio_mu0: float = Field(0.65, gt=0.013, le=1.0, description="Grado de utilización en situación de incendio mu0")
         required_rating: str = Field("R60", description="Resistencia requerida (ej. R30, R60, R90, R120)")
         preferred_protection_type: str = Field("intumescent", description="Tipo de protección (intumescent, board, spray)")
+        member_type: Literal["beam", "tie", "column", "brace"] = Field("beam", description="column y brace exigen lambda_bar y fy_MPa para dar veredicto")
+        lambda_bar: float | None = Field(None, ge=0, description="Esbeltez adimensional a 20 °C con la longitud de pandeo de incendio")
+        fy_MPa: float | None = Field(None, gt=0)
+        ksh: float = Field(1.0, gt=0, le=1.0, description="Factor de sombra; 1,0 es conservador")
 
     @router.post("/api/fire/check-profile", summary="Comprobación de resistencia al fuego de perfil de acero y protección requerida según EN 1993-1-2 §4.2")
     def fire_check_profile(payload: FireProfilePayload):
@@ -198,6 +207,10 @@ def create_router():
                 load_ratio_mu0=payload.load_ratio_mu0,
                 required_rating=payload.required_rating,
                 preferred_protection_type=payload.preferred_protection_type,
+                member_type=payload.member_type,
+                lambda_bar=payload.lambda_bar,
+                fy_MPa=payload.fy_MPa,
+                ksh=payload.ksh,
             )
             return res.to_dict()
         except ValueError as exc:

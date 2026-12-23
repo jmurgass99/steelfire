@@ -30,6 +30,10 @@ except ImportError:  # pragma: no cover
 # Input / Output dataclasses
 # ---------------------------------------------------------------------------
 
+# §4.2.4(2): la temperatura critica directa no vale si hay inestabilidad.
+_COMPRESSION_MEMBERS = ("column", "brace", "strut", "pilar", "columna", "diagonal", "puntal")
+
+
 @dataclass(frozen=True)
 class CriticalTempMemoInput:
     """Datos de entrada para la memoria de temperatura critica.
@@ -45,6 +49,8 @@ class CriticalTempMemoInput:
         lambda_p: conductividad proteccion [W/mK]
         cp: calor especifico proteccion [J/kgK]
         rho_p: densidad proteccion [kg/m3]
+        lambda_bar, fy_MPa: esbeltez a 20 C y limite elastico; imprescindibles en
+            elementos comprimidos (§4.2.3.2)
     """
     member_type: str = "beam"
     load_ratio: float = 0.5
@@ -56,6 +62,12 @@ class CriticalTempMemoInput:
     lambda_p: float = 0.0
     cp: float = 0.0
     rho_p: float = 0.0
+    lambda_bar: float | None = None
+    fy_MPa: float | None = None
+
+    @property
+    def is_compression(self) -> bool:
+        return self.member_type.strip().lower() in _COMPRESSION_MEMBERS
 
     def validate(self) -> None:
         if not (0.013 <= self.load_ratio <= 1.0):
@@ -70,9 +82,9 @@ class CriticalTempMemoInput:
 class CriticalTempMemoResult:
     """Resultado de la memoria de temperatura critica."""
     mu_0: float
-    theta_cr_C: float
+    theta_cr_C: float | None
     t_cr_min: float | None
-    pass_check: bool
+    pass_check: bool | None
     latex: str
     markdown: str
 
@@ -173,6 +185,8 @@ def render_critical_temp_memo(
     cp: float = 0.0,
     rho_p: float = 0.0,
     fire_resistance_min: float | None = None,
+    lambda_bar: float | None = None,
+    fy_MPa: float | None = None,
 ) -> str:
     """Genera memoria Markdown de temperatura critica + tiempo de colapso.
 
@@ -200,6 +214,8 @@ def render_critical_temp_memo(
         lambda_p=lambda_p,
         cp=cp,
         rho_p=rho_p,
+        lambda_bar=lambda_bar,
+        fy_MPa=fy_MPa,
     )
     data.validate()
     result = render_critical_temp_memo_full(data, fire_resistance_min)
@@ -223,7 +239,27 @@ def render_critical_temp_memo_full(
     mu_0 = data.load_ratio
 
     # --- Temperatura critica ---
-    theta_cr = _critical_temperature(mu_0)
+    if data.is_compression and (data.lambda_bar is None or data.fy_MPa is None):
+        markdown = (
+            "# Memoria -- Temperatura critica del acero (EN 1993-1-2)\n\n"
+            f"**Elemento:** {data.member_type}\n"
+            f"**Seccion:** {data.section_label}\n\n"
+            "**NO VERIFICADO.** El elemento esta comprimido y EN 1993-1-2 4.2.4(2) excluye la "
+            "temperatura critica directa cuando hay pandeo. Faltan lambda_bar y fy_MPa para "
+            "aplicar 4.2.3.2.\n"
+        )
+        return CriticalTempMemoResult(
+            mu_0=mu_0, theta_cr_C=None, t_cr_min=None, pass_check=None, latex="", markdown=markdown)
+    if data.is_compression:
+        from ..en_steel_temperature import critical_temperature_buckling
+        theta_cr = critical_temperature_buckling(mu_0, data.lambda_bar, data.fy_MPa)
+        formula = (r"\chi_{fi}(\theta_{cr})\,k_{y,\theta_{cr}} = \mu_0\,\chi_{fi}(20) "
+                   rf"\;[\bar\lambda = {data.lambda_bar:.2f},\ f_y = {data.fy_MPa:.0f}] "
+                   r"\Rightarrow \theta_{cr}")
+    else:
+        theta_cr = _critical_temperature(mu_0)
+        formula = (r"\theta_{cr} = 39.19 \cdot \ln\!\left("
+                   r"\frac{1}{0.9674 \cdot \mu_0^{3.833}} - 1\right) + 482")
 
     # --- Tiempo de colapso ---
     t_cr = _collapse_time_iso834(
@@ -235,6 +271,7 @@ def render_critical_temp_memo_full(
         lambda_p=data.lambda_p,
         cp=data.cp,
         rho_p=data.rho_p,
+        max_duration_min=max(240.0, fire_resistance_min or 0.0),
     )
 
     # --- Pass / Fail ---
@@ -247,8 +284,7 @@ def render_critical_temp_memo_full(
     latex = (
         r"\mu_0 = \frac{E_{fi}}{R_{fi,20°C}} = "
         rf"{mu_0:.4f}" r"\\"
-        r"\theta_{{cr}} = 39.19 \cdot \ln\!\left("
-        r"\frac{1}{0.9674 \cdot \mu_0^{3.833}} - 1\right) + 482 = "
+        + formula + " = "
         rf"{theta_cr:.1f}\;°C" r"\\"
     )
     if t_cr is not None:
@@ -280,8 +316,7 @@ def render_critical_temp_memo_full(
     )
     md_parts.append("## Temperatura critica\n\n")
     md_parts.append(
-        f"$$\\theta_{{cr}} = 39.19 \\cdot \\ln\\!\\left("
-        f"\\frac{{1}}{{0.9674 \\cdot \\mu_0^{{3.833}}}} - 1\\right) + 482"
+        f"$${formula}"
         f" = {theta_cr:.1f}\\;°C$$\n\n"
     )
     md_parts.append("## Tiempo de colapso (ISO 834)\n\n")

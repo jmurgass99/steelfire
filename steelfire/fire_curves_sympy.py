@@ -40,6 +40,12 @@ class FireCurveSpec:
     integral_callable: object    # integral 0..t (C.min)
 
 
+def _with_alpha_c(func, alpha_c: float):
+    """Declara el α_c [W/m²K] de EN 1991-1-2 que corresponde a la curva de gas."""
+    func.alpha_c = alpha_c
+    return func
+
+
 def _require_sympy() -> None:
     if not _HAS_SYMPY:
         raise ImportError("sympy no esta instalado (instalar steelfire[analytic])")
@@ -58,7 +64,7 @@ def iso_834() -> FireCurveSpec:
     return FireCurveSpec(
         name="ISO 834",
         expression_str="theta_g(t) = 20 + 345*log10(8t + 1)",
-        lambda_t_min=sp.lambdify(t, expr, "numpy"),
+        lambda_t_min=_with_alpha_c(sp.lambdify(t, expr, "numpy"), 25.0),
         latex=sp.latex(expr),
         derivative_callable=sp.lambdify(t, deriv, "numpy"),
         integral_callable=sp.lambdify(t, integ, "numpy"),
@@ -82,7 +88,7 @@ def hydrocarbon() -> FireCurveSpec:
     return FireCurveSpec(
         name="Hydrocarbon",
         expression_str="theta_g(t) = 20 + 1080*(1 - 0.325*exp(-0.167t) - 0.675*exp(-2.5t))",
-        lambda_t_min=sp.lambdify(t, expr, "numpy"),
+        lambda_t_min=_with_alpha_c(sp.lambdify(t, expr, "numpy"), 50.0),
         latex=sp.latex(expr),
         derivative_callable=sp.lambdify(t, deriv, "numpy"),
         integral_callable=sp.lambdify(t, integ, "numpy"),

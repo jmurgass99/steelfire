@@ -37,6 +37,7 @@ More cases in [`examples/`](examples).
 
 ## What it does not do
 
+- Lateral-torsional buckling of beams or combined bending and compression. Columns need their slenderness and yield strength as input.
 - Obtain internal forces or utilization ratios: there is no structural analysis.
 - Verify intumescent paints without the manufacturer's test report: it answers `NO_VERIFICADO`, by design.
 - Composite steel-concrete sections (EN 1994-1-2) or timber.

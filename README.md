@@ -37,6 +37,7 @@ Más casos en [`examples/`](examples).
 
 ## Qué no hace
 
+- Pandeo lateral de vigas ni flexocompresión. En pilares hay que dar la esbeltez y el límite elástico.
 - Obtener solicitaciones ni grados de utilización: no hay análisis estructural.
 - Verificar pinturas intumescentes sin el informe de ensayo del fabricante: responde `NO_VERIFICADO`, por diseño.
 - Secciones compuestas acero-hormigón (EN 1994-1-2) ni madera.

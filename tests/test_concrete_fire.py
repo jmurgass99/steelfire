@@ -73,7 +73,7 @@ def test_cover_R120_column_axis_distance():
 
 def test_cover_R_ratings_increase():
     a_prev = 0
-    for R in (30, 60, 90, 120, 180, 240):
+    for R in (30, 60, 90, 120, 180):  # R240: sin valor en la Tabla 5.2a para mu_fi = 0,7
         res = cover_for_R_rating(b=500, R_min=R, member_type="column")
         assert res["axis_distance_a_mm"] >= a_prev
         a_prev = res["axis_distance_a_mm"]
