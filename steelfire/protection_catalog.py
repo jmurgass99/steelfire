@@ -67,11 +67,14 @@ class CertifiedRating:
         rating: clasificación EN 13501-2 alcanzada ("R60", "R90", ...).
         source: documento del que sale la fila (informe UL, DoP, ETA). Es
             obligatorio: una fila sin procedencia citada no es un dato de ensayo.
+        steel_temperature_C: temperatura del acero para la que se certificó el
+            espesor. Sin ella la fila no sirve para elementos que pueden pandear.
     """
     Am_V_max_1_m: float
     thickness_mm: float
     rating: str
     source: str
+    steel_temperature_C: float | None = None
 
 
 @dataclass(frozen=True)
@@ -127,13 +130,19 @@ def lookup(code: str) -> FireProtection | None:
 
 def certified_specification(protection: FireProtection,
                             Am_V_1_m: float,
-                            required_rating: str) -> CertifiedRating | None:
+                            required_rating: str,
+                            theta_crit_C: float | None = None,
+                            require_steel_temperature: bool = False) -> CertifiedRating | None:
     """Fila de ensayo que cubre ``required_rating`` para este factor de sección.
 
     Una fila cubre el caso si (a) el factor de sección del perfil no excede el
     máximo ensayado — fuera del rango ensayado no se extrapola — y (b) la
     clasificación ensayada cubre la requerida (comparación en MINUTOS, no de
     cadenas). De las filas que cubren se devuelve la de menor espesor.
+
+    Con ``theta_crit_C`` se descartan las filas ensayadas a una temperatura de
+    acero mayor que la crítica. Con ``require_steel_temperature`` se descartan
+    también las que no la declaran.
 
     Devuelve ``None`` si el producto no tiene ninguna fila aplicable: la
     ausencia de ensayo se propaga como ausencia, nunca como un espesor
@@ -147,6 +156,8 @@ def certified_specification(protection: FireProtection,
     aplicables = [
         c for c in protection.certified_ratings
         if Am_V_1_m <= c.Am_V_max_1_m and rating_covers(c.rating, required_rating)
+        and (not require_steel_temperature if c.steel_temperature_C is None
+             else theta_crit_C is None or c.steel_temperature_C <= theta_crit_C)
     ]
     if not aplicables:
         return None

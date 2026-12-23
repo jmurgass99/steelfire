@@ -170,26 +170,32 @@ def isotherm_method_500(b: float, h: float, t_exposure_min: float,
 
 
 def zone_method(b: float, h: float, t_exposure: float, fc: float,
-                num_zones: int = 10) -> dict:
+                num_zones: int = 10,
+                member_type: Literal["column", "beam", "slab"] = "column") -> dict:
     """
     Zone method (EN 1992-1-2 Annex B.2).
 
     The half-width is divided into n parallel zones; each zone temperature
     is evaluated at its mid-depth, kc(T) is computed, and a mean reduction
     factor kc_m is obtained. The effective width is reduced by az:
-        az = w * (1 - kc_m / kc(T_M))
-    where w = b/2 and T_M is the temperature at the centerline.
+        az = w * (1 - kc_m / kc(T_M))            beams, slabs       (B.12)
+        az = w * (1 - (kc_m / kc(T_M))**1.3)     columns, walls     (B.13)
+    where w = b/2 and T_M is the temperature at the centerline. All zones enter kc_m.
+    The 1.3 exponent of (B.13) is pending a check against a clean copy of the standard.
 
     :param b: section width in mm.
     :param h: section height in mm.
     :param t_exposure: fire exposure in minutes.
     :param fc: characteristic concrete strength at 20 deg C [MPa].
     :param num_zones: number of zones (>=3).
+    :param member_type: 'column' (default, conservative), 'beam' or 'slab'.
     :return: dict with az_mm, b_fi_mm, h_fi_mm, kc_m, axial capacity estimate
              at ambient and fire conditions [kN].
     """
     if num_zones < 3:
         raise ValueError("num_zones must be >= 3")
+    if member_type not in ("column", "beam", "slab"):
+        raise ValueError(f"Unknown member_type: {member_type}")
     Ts = _iso834_gas_T(max(t_exposure, 0.0))
     w = b / 2.0  # half-width [mm]
     dz = w / num_zones
@@ -199,16 +205,15 @@ def zone_method(b: float, h: float, t_exposure: float, fc: float,
         x_mid = (i + 0.5) * dz  # mm from heated face
         T_i = _approx_temperature_at_depth(x_mid, t_exposure, Ts) if t_exposure > 0 else 20.0
         kcs.append(concrete_kc_T(T_i))
-    # Skip outer zone (i=0) per Annex B.2 procedure (most damaged neglected)
-    n_eff = num_zones - 1
-    kc_m = (1.0 - 0.2 / n_eff) * sum(kcs[1:]) / n_eff if n_eff > 0 else 0.0
+    kc_m = (1.0 - 0.2 / num_zones) * sum(kcs) / num_zones
     # Center temperature for kc(T_M)
     T_M = _approx_temperature_at_depth(w, t_exposure, Ts) if t_exposure > 0 else 20.0
     kc_TM = concrete_kc_T(T_M)
     if kc_TM <= 1e-9:
         az = w
     else:
-        az = w * max(0.0, 1.0 - kc_m / kc_TM)
+        exponent = 1.3 if member_type == "column" else 1.0
+        az = w * max(0.0, 1.0 - (kc_m / kc_TM) ** exponent)
     b_fi = max(0.0, b - 2.0 * az)
     h_fi = max(0.0, h - 2.0 * az)
     # Capacity proxy: N = fc * Area (ambient) vs kc(T_M) * fc * A_fi
@@ -242,12 +247,12 @@ def cover_for_R_rating(b: float, R_min: int,
         # EN 1992-1-2 Table 5.2a (mu_fi = 0.7): columns exposed on > 1 side.
         # (b_min [mm], a [mm]) per R rating.
         table = {
-            30:  (200, 25),
+            30:  (200, 32),
             60:  (250, 46),
             90:  (350, 53),
             120: (350, 57),
             180: (450, 70),
-            240: (450, 75),
+            # R240: the table gives no value for mu_fi = 0.7.
         }
     elif member_type == "beam":
         # EN 1992-1-2 Table 5.5 simply supported beams (option a).
@@ -276,7 +281,7 @@ def cover_for_R_rating(b: float, R_min: int,
         # Pick the next higher rating available
         higher = [r for r in table if r >= R]
         if not higher:
-            raise ValueError(f"R{R} exceeds tabulated values.")
+            raise ValueError(f"R{R} is not tabulated for {member_type}.")
         R = min(higher)
     b_min_req, a_req = table[R]
     return {

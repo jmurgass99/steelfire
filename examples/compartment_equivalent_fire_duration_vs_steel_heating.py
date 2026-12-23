@@ -1,6 +1,6 @@
 """De la carga de fuego del local al veredicto de la viga: duración equivalente y temperatura del acero.
 
-Biblioteca EU (q_f,k = 1 500 MJ/m²) sin rociadores frente a oficina con rociadores: valor
+Biblioteca EU (q_f,k = 1 824 MJ/m²) sin rociadores frente a oficina con rociadores: valor
 de cálculo q_f,d, duración equivalente t_eq y temperatura que alcanza en t_eq una viga IPE
 con Am/V = 200 m⁻¹ (k_sh = 0,9) sin proteger y con 20 mm de placa, comparada con la
 temperatura crítica para μ₀ = 0,6. Encadena tres módulos del paquete; los factores δ y k_c

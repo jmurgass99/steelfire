@@ -38,8 +38,8 @@ from .thermal_iter import _K_P as _EN_kp  # noqa: E402
 _EN_TABLES = {"E": _EN_kE, "Fy": _EN_ky, "kp": _EN_kp}
 
 #: AISC 360-16/22 Tabla A-4.2.1, nodos 68/200/400/600/750/800/1000/1200/1400/
-#: 1600/1800/2000/2200 °F convertidos a °C. Valores idénticos a EN 1993-1-2
-#: Tabla 3.1 en los nodos de °C más próximos, redondeados a dos decimales.
+#: 1600/1800/2000/2200 °F convertidos a °C. Son los de EN 1993-1-2 Tabla 3.1
+#: interpolados en esos nodos y redondeados a dos decimales.
 _AISC_T = np.array(
     [20, 93, 204, 316, 399, 427, 538, 649, 760, 871, 982, 1093, 1204],
     dtype=float,
@@ -48,7 +48,7 @@ _AISC_kE = np.array(
     [1.00, 1.00, 0.90, 0.78, 0.70, 0.67, 0.49, 0.22, 0.11, 0.07, 0.05, 0.02, 0.00],
 )
 _AISC_kp = np.array(
-    [1.00, 1.00, 0.807, 0.613, 0.420, 0.360, 0.180, 0.075, 0.050, 0.0375, 0.0250, 0.0125, 0.00],
+    [1.00, 1.00, 0.80, 0.58, 0.42, 0.40, 0.29, 0.13, 0.06, 0.04, 0.03, 0.01, 0.00],
 )
 _AISC_ky = np.array(
     [1.00, 1.00, 1.00, 1.00, 1.00, 0.94, 0.66, 0.35, 0.16, 0.07, 0.04, 0.02, 0.00],
@@ -82,7 +82,7 @@ def retention_factor(T_celsius: float,
         # AISC 360-16/22 Apéndice 4, Tabla A-4.2.1 "Properties of Steel at
         # Elevated Temperatures": columnas k_E = E(T)/E, k_p = F_p(T)/F_y y
         # k_y = F_y(T)/F_y en nodos de 200 °F. Son los valores de EN 1993-1-2
-        # Tabla 3.1 (AISC los adopta del Eurocódigo) leídos en esos nodos.
+        # Tabla 3.1 (AISC los adopta del Eurocódigo) interpolados en esos nodos.
         # Hasta 2026-10-31 esta rama usaba una "aproximación cuadrática" sin
         # fuente que daba k_E = 0 a 400 °C (la tabla da 0.70) y afirmaba que
         # AISC no define k_p, cuando la Tabla A-4.2.1 lo tabula.

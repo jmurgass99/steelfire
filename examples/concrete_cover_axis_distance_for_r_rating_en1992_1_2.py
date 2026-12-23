@@ -17,7 +17,11 @@ def main() -> None:
         print(f"{member}: dimensión disponible {dim:.0f} mm")
         print(f"  {'R':>5} {'b_min':>6} {'a [mm]':>7}  cumple b_min")
         for R in (30, 60, 90, 120, 180, 240):
-            r = cover_for_R_rating(dim, R, member_type=member)
+            try:
+                r = cover_for_R_rating(dim, R, member_type=member)
+            except ValueError as exc:
+                print(f"  R{R:<4} {exc}")
+                continue
             print(f"  R{R:<4} {r['b_min_required_mm']:6.0f} {r['axis_distance_a_mm']:7.0f}  {'sí' if r['b_ok'] else 'NO'}")
     r = cover_for_R_rating(350.0, 100, member_type="column")
     print(f"\nR100 (no tabulado) → se evalúa como R{r['R_min']}: a = {r['axis_distance_a_mm']} mm")

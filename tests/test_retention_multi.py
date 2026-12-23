@@ -17,8 +17,8 @@ def test_eu_500C():
 
 def test_us_sigue_la_tabla_A_4_2_1_de_AISC():
     """AISC 360-16/22 Tabla A-4.2.1 (nodos en F): 750 F = 399 C -> k_E = 0.70,
-    k_p = 0.420, k_y = 1.00; 1000 F = 538 C -> 0.49 / 0.180 / 0.66;
-    1200 F = 649 C -> 0.22 / 0.075 / 0.35. Son los valores de EN 1993-1-2
+    k_p = 0.420, k_y = 1.00; 1000 F = 538 C -> 0.49 / 0.29 / 0.66;
+    1200 F = 649 C -> 0.22 / 0.13 / 0.35. Son los valores de EN 1993-1-2
     Tabla 3.1 adoptados por AISC, de modo que US y EU difieren solo por el
     redondeo y la posicion de los nodos (< 0.02).
 
@@ -36,14 +36,11 @@ def test_us_sigue_la_tabla_A_4_2_1_de_AISC():
     for T in (204, 316, 399, 427, 538, 649, 760):
         for q in ("E", "Fy"):
             assert abs(retention_factor(T, q, "US") - retention_factor(T, q, "EU")) < 0.015, (T, q)
-    # k_p: AISC asigna a cada nodo en F el valor EC3 del nodo en C anterior
-    # (600 F = 316 C -> 0.613, que EN da a 300 C; 800 F = 427 C -> 0.360, que
-    # EN da a 500 C), asi que k_p en US queda por debajo de EU entre 300 y
-    # 500 C hasta en 0.044. No se exige cercania: se exigen los literales de
-    # la tabla y la monotonia.
-    assert retention_factor(316.0, "kp", "US") == pytest.approx(0.613, abs=1e-9)
-    assert retention_factor(427.0, "kp", "US") == pytest.approx(0.360, abs=1e-9)
-    assert retention_factor(538.0, "kp", "US") == pytest.approx(0.180, abs=1e-9)
+    # k_p: hasta 1.2.1 se colocaban en los nodos de F los valores EC3 de otros nodos
+    # (538 C -> 0.180, que EN da a 600 C). La tabla de AISC da 0.58, 0.40 y 0.29.
+    assert retention_factor(316.0, "kp", "US") == pytest.approx(0.58, abs=1e-9)
+    assert retention_factor(427.0, "kp", "US") == pytest.approx(0.40, abs=1e-9)
+    assert retention_factor(538.0, "kp", "US") == pytest.approx(0.29, abs=1e-9)
     kps = [retention_factor(T, "kp", "US") for T in range(20, 1201, 10)]
     assert all(a >= b for a, b in zip(kps, kps[1:]))
     assert retention_factor(400, "E", "US") > 0.69  # antes: 0.0
@@ -197,9 +194,9 @@ def test_kp_en_US_es_el_de_la_tabla_A_4_2_1_no_k_y_disfrazado():
     exige que k_p difiera de k_y donde la tabla lo hace (300-500 C) y que
     coincida con el valor tabulado.
     """
-    assert retention_factor(316.0, "kp", "US") == pytest.approx(0.613, abs=1e-9)
+    assert retention_factor(316.0, "kp", "US") == pytest.approx(0.58, abs=1e-9)
     assert retention_factor(316.0, "kp", "US") < retention_factor(316.0, "Fy", "US")
-    assert retention_factor(427.0, "kp", "US") == pytest.approx(0.360, abs=1e-9)
+    assert retention_factor(427.0, "kp", "US") == pytest.approx(0.40, abs=1e-9)
 
 
 def test_defecto_AU_enrutado_a_tabla_EN_sin_ajustes():

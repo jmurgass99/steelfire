@@ -11,6 +11,7 @@ Structural steel in fire, following EN 1993-1-2.
 
 - Temperature of unprotected and protected steel under the nominal fire curves (ISO 834, hydrocarbon).
 - Critical temperature from the utilization ratio, and the time at which it is reached.
+- Column buckling, lateral-torsional buckling and beam-columns in fire (EN 1993-1-2 §4.2.3.2, §4.2.3.3 and §4.2.3.5, classes 1 to 3).
 - Reduction factors k_y, k_E and k_p (EN 1993-1-2 Table 3.1 and AISC 360 Appendix 4).
 - Check of the required R class with the passive protection in the catalog.
 - 2D and 1D thermal screening, and for concrete the 500 °C isotherm and zone methods (EN 1992-1-2 Annex B).
@@ -37,6 +38,7 @@ More cases in [`examples/`](examples).
 
 ## What it does not do
 
+- Compute slenderness or M_cr: they are inputs for columns, unrestrained beams and beam-columns. Class 4 sections are not covered.
 - Obtain internal forces or utilization ratios: there is no structural analysis.
 - Verify intumescent paints without the manufacturer's test report: it answers `NO_VERIFICADO`, by design.
 - Composite steel-concrete sections (EN 1994-1-2) or timber.

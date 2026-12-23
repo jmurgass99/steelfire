@@ -80,25 +80,30 @@ def _gas_temperature_iso834(t_s: float) -> float:
     return 20.0 + 345.0 * math.log10(8.0 * t_min + 1.0)
 
 
-def _boundary_flux(T_steel_C: float, T_gas_C: float,
-                    h_protection: float, k_protection: float) -> float:
-    """Flujo de calor entrante por unidad de área de superficie expuesta.
+def _boundary_flux(T_steel_C, T_gas_C: float, h_protection: float, k_protection: float,
+                   alpha_c: float = ALPHA_CONV):
+    """Flujo de calor entrante por unidad de área expuesta (escalar o array).
 
-    Combina convección + radiación (cuerpo gris):
         q = α·(Tg - Ts) + ε·σ·((Tg+273)^4 - (Ts+273)^4)
 
-    Si hay protección, se reduce el flujo por la conductividad efectiva.
+    Con protección, la capa es una resistencia d/k en serie con la película
+    superficial: se busca la temperatura x de su cara caliente tal que el flujo del
+    gas a x sea k/d·(x - T_acero). La capa no almacena calor (conservador).
     """
     Tg_K = T_gas_C + 273.15
-    Ts_K = T_steel_C + 273.15
-    q_conv = ALPHA_CONV * (T_gas_C - T_steel_C)
-    q_rad = EMISSIVITY * SIGMA_SB * (Tg_K**4 - Ts_K**4)
-    q = q_conv + q_rad
-    if h_protection > 0:
-        # Reducción simplificada: resistencia térmica de la capa
-        R = h_protection / max(k_protection, 1e-6)
-        q = q / (1.0 + R * ALPHA_CONV)
-    return q
+
+    def surface(x):
+        return alpha_c * (T_gas_C - x) + EMISSIVITY * SIGMA_SB * (Tg_K**4 - (x + 273.15)**4)
+
+    if h_protection <= 0:
+        return surface(T_steel_C)
+    K = k_protection / h_protection
+    # Newton: la función es decreciente y cóncava, así que converge desde Tg.
+    x = T_gas_C + 0.0 * T_steel_C
+    for _ in range(8):
+        f = surface(x) - K * (x - T_steel_C)
+        x = x + f / (alpha_c + 4.0 * EMISSIVITY * SIGMA_SB * (x + 273.15)**3 + K)
+    return K * (x - T_steel_C)
 
 
 def solve_thermal(
@@ -108,6 +113,7 @@ def solve_thermal(
     t_save_every: int = 10,
     gas_temperature_fn: Callable[[float], float] = _gas_temperature_iso834,
     variable_k: bool = False,
+    alpha_c: float = ALPHA_CONV,
 ) -> ThermalResult:
     """Integra la ecuación de calor 2D por diferencias finitas explícitas.
 
@@ -119,6 +125,8 @@ def solve_thermal(
         gas_temperature_fn: función T_gas(t_s) en °C; por defecto ISO 834.
         variable_k: si True, usa conductividad térmica dependiente de T según
             EN 1993-1-2 §3.4.1.3.
+        alpha_c: convección W/(m²·K): 25 en ISO 834, 50 en hidrocarburos, 35 en fuego
+            natural (EN 1991-1-2). Cámbielo junto con gas_temperature_fn.
 
     Returns:
         ThermalResult con historial de campos T(x,y) y series de T_max, T_mean.
@@ -169,28 +177,20 @@ def solve_thermal(
         # (energía q·dt por unidad de área de cara, capacidad ρ·c·Δn por área).
         bot, right, top, left = section.exposed_faces
         if bot:
-            q = np.array([_boundary_flux(float(T[0, i]), Tg,
-                                           section.protection_thickness,
-                                           section.protection_k)
-                          for i in range(n_x)])
+            q = _boundary_flux(T[0, :], Tg, section.protection_thickness,
+                               section.protection_k, alpha_c)
             T_new[0, :] += dt * q / (RHO_STEEL * c * dy)
         if top:
-            q = np.array([_boundary_flux(float(T[-1, i]), Tg,
-                                           section.protection_thickness,
-                                           section.protection_k)
-                          for i in range(n_x)])
+            q = _boundary_flux(T[-1, :], Tg, section.protection_thickness,
+                               section.protection_k, alpha_c)
             T_new[-1, :] += dt * q / (RHO_STEEL * c * dy)
         if left:
-            q = np.array([_boundary_flux(float(T[j, 0]), Tg,
-                                           section.protection_thickness,
-                                           section.protection_k)
-                          for j in range(n_y)])
+            q = _boundary_flux(T[:, 0], Tg, section.protection_thickness,
+                               section.protection_k, alpha_c)
             T_new[:, 0] += dt * q / (RHO_STEEL * c * dx)
         if right:
-            q = np.array([_boundary_flux(float(T[j, -1]), Tg,
-                                           section.protection_thickness,
-                                           section.protection_k)
-                          for j in range(n_y)])
+            q = _boundary_flux(T[:, -1], Tg, section.protection_thickness,
+                               section.protection_k, alpha_c)
             T_new[:, -1] += dt * q / (RHO_STEEL * c * dx)
         T = T_new
         if step % t_save_every == 0:
